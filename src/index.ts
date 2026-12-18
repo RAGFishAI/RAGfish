@@ -1,5 +1,14 @@
 export { Settings } from './settings.js';
 export { Chat, type ChatOptions, type ChatResponse } from './chat.js';
+export {
+    DUAL_FORMAT_INSTRUCTION,
+    looksLikeHtml,
+    looksLikeMarkdown,
+    parseDualFormatResponse,
+    serializeDualFormatHistory,
+    withDualFormatInstruction,
+    type DualFormatReply,
+} from './response-format.js';
 export { chunkText } from './chunk.js';
 export { Ingest, type IngestInput, type IngestOptions } from './ingest.js';
 

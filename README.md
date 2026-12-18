@@ -48,11 +48,15 @@ const chat = new Chat({
 });
 
 const response = await chat.message('What is the refund policy?');
-console.log(response.content);
+console.log(response.text);
+console.log(response.markdown);
+console.log(response.html);
 
 // Continue the same conversation — history is maintained automatically
 const followUp = await chat.message('Can I get a full refund after 30 days?');
-console.log(followUp.content);
+console.log(followUp.text);
+console.log(followUp.markdown);
+console.log(followUp.html);
 ```
 
 ## Core concepts
@@ -70,7 +74,7 @@ const chat = new Chat({
     tools: [],                // optional — additional custom tools
 });
 
-const { content } = await chat.message('user input here');
+const { text, markdown, html } = await chat.message('user input here');
 ```
 
 When a `retriever` is provided, `Chat` automatically registers a `retrieve_chunks` tool. The LLM decides when to call it based on the conversation.

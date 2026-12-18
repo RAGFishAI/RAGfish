@@ -1,5 +1,11 @@
 import type { BaseLLM, BaseRetriever } from './interfaces.js';
 import { Settings } from './settings.js';
+import {
+    parseDualFormatResponse,
+    serializeDualFormatHistory,
+    withDualFormatInstruction,
+    type DualFormatReply,
+} from './response-format.js';
 import type {
     ChatMessage,
     RegisteredTool,
@@ -16,8 +22,7 @@ export type ChatOptions = {
     tools?: RegisteredTool[];
 };
 
-export type ChatResponse = {
-    content: string;
+export type ChatResponse = DualFormatReply & {
     token_usage?: {
         input_tokens: number;
         cached_tokens: number;
@@ -42,7 +47,7 @@ export class Chat {
         this.llm = llm;
         this.retriever = opts.retriever;
         this.history = opts.chatHistory ?? [];
-        this.systemPrompt = opts.systemPrompt ?? '';
+        this.systemPrompt = withDualFormatInstruction(opts.systemPrompt ?? '');
         this.tools = opts.tools ?? [];
     }
 
@@ -109,13 +114,20 @@ export class Chat {
                 if (!tool) {
                     throw new Error(`Unknown tool: ${name}`);
                 }
+                console.log('executing tool', name, args);
                 return await tool.execute(args);
             },
         });
 
-        this.history.push({ role: 'assistant', content: result.content });
+        const reply = parseDualFormatResponse(result.content);
+        this.history.push({
+            role: 'assistant',
+            content: serializeDualFormatHistory(reply),
+        });
         return {
-            content: result.content,
+            text: reply.text,
+            markdown: reply.markdown,
+            html: reply.html,
             token_usage: result.token_usage,
         };
     }
