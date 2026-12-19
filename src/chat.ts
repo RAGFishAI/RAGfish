@@ -20,6 +20,7 @@ export type ChatOptions = {
     chatHistory?: ChatMessage[];
     systemPrompt?: string;
     tools?: RegisteredTool[];
+    maxToolRounds?: number;
 };
 
 export type ChatResponse = DualFormatReply & {
@@ -36,6 +37,7 @@ export class Chat {
     private readonly history: ChatMessage[];
     private readonly systemPrompt: string;
     private readonly tools: RegisteredTool[];
+    private readonly maxToolRounds?: number;
 
     constructor(opts: ChatOptions) {
         const llm = opts.llm ?? Settings.llm;
@@ -49,6 +51,7 @@ export class Chat {
         this.history = opts.chatHistory ?? [];
         this.systemPrompt = withDualFormatInstruction(opts.systemPrompt ?? '');
         this.tools = opts.tools ?? [];
+        this.maxToolRounds = opts.maxToolRounds;
     }
 
     private buildRetrieveTool(retriever: BaseRetriever): RegisteredTool {
@@ -58,7 +61,7 @@ export class Chat {
                 function: {
                     name: RETRIEVE_CHUNKS_TOOL_NAME,
                     description:
-                        'Search the knowledge base for text chunks relevant to a query.',
+                        'Search the documents connected to this app (such as policies, handbooks, registers, and other uploaded files) for text chunks relevant to a query. Use it whenever the question could involve policies, staff, teams, targets, rules, or anything a document might hold, even when no database table matches. Always try this search before saying the connected sources lack the answer.',
                     parameters: {
                         type: 'object',
                         properties: {
@@ -109,6 +112,7 @@ export class Chat {
             systemPrompt: this.systemPrompt,
             messages: this.history,
             tools,
+            maxToolRounds: this.maxToolRounds,
             executeTool: async (name, args) => {
                 const tool = toolMap.get(name);
                 if (!tool) {
@@ -126,8 +130,8 @@ export class Chat {
         });
         return {
             text: reply.text,
-            markdown: reply.markdown,
             html: reply.html,
+            data: reply.data,
             token_usage: result.token_usage,
         };
     }

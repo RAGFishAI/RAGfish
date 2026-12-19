@@ -30,6 +30,7 @@ export type LlmCompleteInput = {
     systemPrompt: string;
     messages: ChatMessage[];
     tools: ToolDefinition[];
+    maxToolRounds?: number;
     executeTool?: (
         name: string,
         args: Record<string, unknown>,

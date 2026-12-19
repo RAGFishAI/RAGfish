@@ -3,7 +3,6 @@ export { Chat, type ChatOptions, type ChatResponse } from './chat.js';
 export {
     DUAL_FORMAT_INSTRUCTION,
     looksLikeHtml,
-    looksLikeMarkdown,
     parseDualFormatResponse,
     serializeDualFormatHistory,
     withDualFormatInstruction,

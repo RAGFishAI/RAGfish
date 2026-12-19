@@ -1,30 +1,21 @@
 export const DUAL_FORMAT_INSTRUCTION = [
     'Response format:',
     'Reply with a JSON object only, with no markdown fences and no extra commentary.',
-    'The object must use these fields: "text", "markdown", and "html".',
-    'Use "text" for a short plain-language answer with no Markdown or HTML syntax.',
-    'Use "markdown" for a structured Markdown answer (headings, lists, tables, or emphasis).',
-    'Use "html" for a structured HTML answer when a skill asks for HTML.',
-    'You may fill one or more of these fields.',
-    'If "text" is present with "markdown" or "html", "text" is the short summary and the other field is the richer body.',
+    'The object must use these fields: "text", "html", and "data".',
+    'Use "text" for the answer. It may use Markdown (headings, lists, tables, or emphasis).',
+    'Use "html" only when a skill asks for HTML.',
+    'Use "data" only when a skill asks for structured data; it must be a JSON object, never a string.',
+    'If "text" is present with "html" or "data", "text" is the short summary and the other field is the richer body.',
     'Set an unused field to null. Do not return any other top-level fields.',
-    'Do not fill both "markdown" and "html" unless a skill asks for both.',
 ].join(' ');
 
 export type DualFormatReply = {
     text: string | null;
-    markdown: string | null;
     html: string | null;
+    data: Record<string, unknown> | null;
 };
 
-const MARKDOWN_STRUCTURE =
-    /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```)|\|.+\||\*\*[^*]+\*\*|__[^_]+__|\[[^\]]+]\([^)]+\)/;
-
 const HTML_STRUCTURE = /<\/?[a-z][\s\S]*>/i;
-
-export function looksLikeMarkdown(value: string): boolean {
-    return MARKDOWN_STRUCTURE.test(value);
-}
 
 export function looksLikeHtml(value: string): boolean {
     return HTML_STRUCTURE.test(value);
@@ -38,6 +29,74 @@ function asNullableString(value: unknown): string | null {
     return trimmed.length > 0 ? trimmed : null;
 }
 
+function asNullableObject(value: unknown): Record<string, unknown> | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return null;
+    }
+    return value as Record<string, unknown>;
+}
+
+const VALID_ESCAPES = new Set(['"', '\\', '/', 'b', 'f', 'n', 'r', 't', 'u']);
+const CONTROL_ESCAPES: Record<string, string> = { '\n': '\\n', '\r': '\\r', '\t': '\\t' };
+
+function nextSignificantChar(text: string, from: number): string | undefined {
+    for (let index = from; index < text.length; index++) {
+        if (!/\s/.test(text[index])) {
+            return text[index];
+        }
+    }
+    return undefined;
+}
+
+export function repairJsonText(text: string): string {
+    let output = '';
+    let inString = false;
+    for (let index = 0; index < text.length; index++) {
+        const char = text[index];
+        if (!inString) {
+            if (char === '"') {
+                inString = true;
+            }
+            output += char;
+            continue;
+        }
+        if (char === '\\') {
+            const next = text[index + 1];
+            if (next !== undefined && VALID_ESCAPES.has(next)) {
+                output += char + next;
+                index++;
+            } else {
+                output += '\\\\';
+            }
+            continue;
+        }
+        if (char === '"') {
+            const following = nextSignificantChar(text, index + 1);
+            if (following === undefined || [',', '}', ']', ':'].includes(following)) {
+                inString = false;
+                output += char;
+            } else {
+                output += '\\"';
+            }
+            continue;
+        }
+        output += CONTROL_ESCAPES[char] ?? (char < ' ' ? '' : char);
+    }
+    return output;
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+    try {
+        const parsed = JSON.parse(text) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return null;
+        }
+        return parsed as Record<string, unknown>;
+    } catch {
+        return null;
+    }
+}
+
 function extractJsonObject(raw: string): Record<string, unknown> | null {
     const trimmed = raw.trim();
     const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
@@ -48,45 +107,39 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
         return null;
     }
 
-    try {
-        const parsed = JSON.parse(candidate.slice(start, end + 1)) as unknown;
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            return null;
-        }
-        return parsed as Record<string, unknown>;
-    } catch {
-        return null;
-    }
+    const json = candidate.slice(start, end + 1);
+    return parseJsonObject(json) ?? parseJsonObject(repairJsonText(json));
 }
 
 export function parseDualFormatResponse(raw: string): DualFormatReply {
     const parsed = extractJsonObject(raw);
-    if (parsed && ('text' in parsed || 'markdown' in parsed || 'html' in parsed)) {
+    if (
+        parsed
+        && ('text' in parsed || 'html' in parsed || 'data' in parsed)
+    ) {
         const text = asNullableString(parsed.text);
-        const markdown = asNullableString(parsed.markdown);
         const html = asNullableString(parsed.html);
-        if (text || markdown || html) {
-            return { text, markdown, html };
+        const data = asNullableObject(parsed.data);
+        if (text || html || data) {
+            return { text, html, data };
         }
     }
 
     const prose = raw.trim();
     if (!prose) {
-        return { text: null, markdown: null, html: null };
+        return { text: null, html: null, data: null };
     }
     if (looksLikeHtml(prose)) {
-        return { text: null, markdown: null, html: prose };
+        return { text: null, html: prose, data: null };
     }
-    if (looksLikeMarkdown(prose)) {
-        return { text: null, markdown: prose, html: null };
-    }
-    return { text: prose, markdown: null, html: null };
+    return { text: prose, html: null, data: null };
 }
 
-export function serializeDualFormatHistory(reply: DualFormatReply): string {
+export function serializeDualFormatHistory(
+    reply: Pick<DualFormatReply, 'text' | 'html'>,
+): string {
     return JSON.stringify({
         text: reply.text,
-        markdown: reply.markdown,
         html: reply.html,
     });
 }
