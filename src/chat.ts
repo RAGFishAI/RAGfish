@@ -1,5 +1,11 @@
 import type { BaseLLM, BaseRetriever } from './interfaces.js';
 import { Settings } from './settings.js';
+import {
+    parseDualFormatResponse,
+    serializeDualFormatHistory,
+    withDualFormatInstruction,
+    type DualFormatReply,
+} from './response-format.js';
 import type {
     ChatMessage,
     RegisteredTool,
@@ -14,10 +20,10 @@ export type ChatOptions = {
     chatHistory?: ChatMessage[];
     systemPrompt?: string;
     tools?: RegisteredTool[];
+    maxToolRounds?: number;
 };
 
-export type ChatResponse = {
-    content: string;
+export type ChatResponse = DualFormatReply & {
     token_usage?: {
         input_tokens: number;
         cached_tokens: number;
@@ -31,6 +37,7 @@ export class Chat {
     private readonly history: ChatMessage[];
     private readonly systemPrompt: string;
     private readonly tools: RegisteredTool[];
+    private readonly maxToolRounds?: number;
 
     constructor(opts: ChatOptions) {
         const llm = opts.llm ?? Settings.llm;
@@ -42,8 +49,9 @@ export class Chat {
         this.llm = llm;
         this.retriever = opts.retriever;
         this.history = opts.chatHistory ?? [];
-        this.systemPrompt = opts.systemPrompt ?? '';
+        this.systemPrompt = withDualFormatInstruction(opts.systemPrompt ?? '');
         this.tools = opts.tools ?? [];
+        this.maxToolRounds = opts.maxToolRounds;
     }
 
     private buildRetrieveTool(retriever: BaseRetriever): RegisteredTool {
@@ -53,7 +61,7 @@ export class Chat {
                 function: {
                     name: RETRIEVE_CHUNKS_TOOL_NAME,
                     description:
-                        'Search the knowledge base for text chunks relevant to a query.',
+                        'Search the documents connected to this app (such as policies, handbooks, registers, and other uploaded files) for text chunks relevant to a query. Use it whenever the question could involve policies, staff, teams, targets, rules, or anything a document might hold, even when no database table matches. Always try this search before saying the connected sources lack the answer.',
                     parameters: {
                         type: 'object',
                         properties: {
@@ -104,18 +112,26 @@ export class Chat {
             systemPrompt: this.systemPrompt,
             messages: this.history,
             tools,
+            maxToolRounds: this.maxToolRounds,
             executeTool: async (name, args) => {
                 const tool = toolMap.get(name);
                 if (!tool) {
                     throw new Error(`Unknown tool: ${name}`);
                 }
+                console.log('executing tool', name, args);
                 return await tool.execute(args);
             },
         });
 
-        this.history.push({ role: 'assistant', content: result.content });
+        const reply = parseDualFormatResponse(result.content);
+        this.history.push({
+            role: 'assistant',
+            content: serializeDualFormatHistory(reply),
+        });
         return {
-            content: result.content,
+            text: reply.text,
+            html: reply.html,
+            data: reply.data,
             token_usage: result.token_usage,
         };
     }
